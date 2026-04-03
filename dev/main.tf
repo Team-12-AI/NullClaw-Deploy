@@ -36,88 +36,6 @@ resource "openstack_compute_keypair_v2" "vm_keypair" {
   public_key = file(var.ssh_public_key_path)
 }
 
-###############################################################################
-# Private Network
-###############################################################################
-resource "openstack_networking_network_v2" "private" {
-  name                  = "${var.prefix}-network"
-  admin_state_up        = true
-  port_security_enabled = true
-
-  tags = local.common_tags
-}
-
-###############################################################################
-# IPv4 Subnet
-###############################################################################
-resource "openstack_networking_subnet_v2" "ipv4" {
-  name            = "${var.prefix}-subnet-v4"
-  network_id      = openstack_networking_network_v2.private.id
-  cidr            = var.ipv4_cidr
-  ip_version      = 4
-  dns_nameservers = var.ipv4_dns
-
-  # DHCP on so instances get addresses automatically
-  enable_dhcp = true
-
-  allocation_pool {
-    start = cidrhost(var.ipv4_cidr, 10)
-    end   = cidrhost(var.ipv4_cidr, 250)
-  }
-
-  tags = local.common_tags
-}
-
-###############################################################################
-# IPv6 Subnet
-# OVH supports SLAAC (stateless address auto-config) on tenant networks.
-# Use ipv6_ra_mode / ipv6_address_mode = "slaac" for that, or "dhcpv6-stateful"
-# if you need explicit DHCPv6 assignment.
-###############################################################################
-resource "openstack_networking_subnet_v2" "ipv6" {
-  name            = "${var.prefix}-subnet-v6"
-  network_id      = openstack_networking_network_v2.private.id
-  cidr            = var.ipv6_cidr
-  ip_version      = 6
-  dns_nameservers = var.ipv6_dns
-
-  enable_dhcp       = true
-  ipv6_ra_mode      = var.ipv6_mode   # "slaac" | "dhcpv6-stateful" | "dhcpv6-stateless"
-  ipv6_address_mode = var.ipv6_mode
-
-  tags = local.common_tags
-}
-
-###############################################################################
-# Router (NAT Gateway)
-# Setting external_network_id enables SNAT → this router acts as a NAT GW
-# for all instances on the private subnet that do NOT have a floating IP.
-###############################################################################
-resource "openstack_networking_router_v2" "nat_gw" {
-  name                = "${var.prefix}-router"
-  admin_state_up      = true
-  external_network_id = data.openstack_networking_network_v2.ext_net.id
-
-  # Enable SNAT so private instances can reach the internet via IPv4 NAT.
-  enable_snat = true
-
-  tags = local.common_tags
-}
-
-###############################################################################
-# Router Interfaces – attach both subnets to the router
-###############################################################################
-resource "openstack_networking_router_interface_v2" "ipv4" {
-  router_id = openstack_networking_router_v2.nat_gw.id
-  subnet_id = openstack_networking_subnet_v2.ipv4.id
-}
-
-resource "openstack_networking_router_interface_v2" "ipv6" {
-  router_id = openstack_networking_router_v2.nat_gw.id
-  subnet_id = openstack_networking_subnet_v2.ipv6.id
-}
-
-
 # ---------------------------------------------------------------------------
 # Compute instance
 # ---------------------------------------------------------------------------
@@ -161,29 +79,70 @@ resource "openstack_compute_instance_v2" "vm" {
       # Install prerequisites 
       "sudo apt-get install -y software-properties-common",
 
+      # Add Ansible PPA
+      "sudo add-apt-repository --yes --update ppa:ansible/ansible",
+
       # Refresh package index 
       "sudo apt-get update -y",
+
+      # Install Ansible
+      "sudo apt-get install -y ansible",
 
       # Install git and vim and snap and jq
       "sudo apt-get install -y git vim snapd jq",
 
-      # Zig with SNAP
-      "sudo snap install zig --beta --classic",
+      # AWS CLI with snap
+      "sudo snap install aws-cli --classic",
 
-      # Clone the NullClaw installer 
-      "git clone https://github.com/nullclaw/nullclaw.git",
+      # Clone the OpenClaw installer 
+      "git clone https://github.com/openclaw/openclaw-ansible.git",
 
       # Refresh package index 
       "sudo apt-get update -y",
       
-      # CD into the NullClaw directory 
-      "cd nullclaw",
+      # CD into the OpenClaw Ansible directory 
+      "cd openclaw-ansible",
 
-      # Build NullClaw
-      "zig build -Doptimize=ReleaseSmall",
+      # Install OpenClaw 
+      "echo 'openclaw_ssh_keys:\n - ${file(var.ssh_public_key_path)}' > vars.yml",
 
-      # Build NullClaw
-      "zig build test --summary all"
+      # Install OpenClaw 
+      "sudo ansible-playbook playbook.yml -e @vars.yml",
+
+      # Make OpenClaw scripts directory
+      "sudo mkdir -p /home/openclaw/.openclaw/scripts",
+
+      # Download uv_install script
+      "sudo curl -L -o /home/openclaw/.openclaw/scripts/uv_install.sh https://astral.sh/uv/install.sh",
+
+      # set script permissions
+      "sudo chown -R openclaw:openclaw /home/openclaw/.openclaw/scripts",
+
+      # set permissions for scripts
+      "sudo chmod -R 711 /home/openclaw/.openclaw/scripts",
+
+      # execute uv_install as openclaw user
+      "sudo /bin/su -c '/home/openclaw/.openclaw/scripts/uv_install.sh' - openclaw",
+    ]
+  }
+
+  provisioner "file" {
+    source      = "scripts/get_aws_secret.sh"
+    destination = "/home/openclaw/.openclaw/scripts/get_aws_secret.sh"
+  }
+
+  provisioner "file" {
+    source      = "scripts/fill_mcp_secrets.sh"
+    destination = "/home/openclaw/.openclaw/scripts/fill_mcp_secrets.sh"
+  }
+
+  provisioner "remote-exec" {
+    inline = [
+      # set script permissions
+      "sudo chown -R openclaw:openclaw /home/openclaw/.openclaw/scripts",
+
+      # set permissions for scripts
+      "sudo chmod -R 711 /home/openclaw/.openclaw/scripts",
     ]
   }
 
