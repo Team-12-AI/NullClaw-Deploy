@@ -79,50 +79,29 @@ resource "openstack_compute_instance_v2" "vm" {
       # Install prerequisites 
       "sudo apt-get install -y software-properties-common",
 
-      # Add Ansible PPA
-      "sudo add-apt-repository --yes --update ppa:ansible/ansible",
-
       # Refresh package index 
       "sudo apt-get update -y",
-
-      # Install Ansible
-      "sudo apt-get install -y ansible",
 
       # Install git and vim and snap and jq
       "sudo apt-get install -y git vim snapd jq",
 
-      # AWS CLI with snap
-      "sudo snap install aws-cli --classic",
+      # Zig with SNAP
+      "sudo snap install zig --beta --classic",
 
-      # Clone the OpenClaw installer 
-      "git clone https://github.com/openclaw/openclaw-ansible.git",
+      # Clone the NullClaw installer 
+      "git clone https://github.com/nullclaw/nullclaw.git",
 
       # Refresh package index 
       "sudo apt-get update -y",
       
-      # CD into the OpenClaw Ansible directory 
-      "cd openclaw-ansible",
+      # CD into the NullClaw directory 
+      "cd nullclaw",
 
-      # Install OpenClaw 
-      "echo 'openclaw_ssh_keys:\n - ${file(var.ssh_public_key_path)}' > vars.yml",
+      # Build NullClaw
+      "zig build -Doptimize=ReleaseSmall",
 
-      # Install OpenClaw 
-      "sudo ansible-playbook playbook.yml -e @vars.yml",
-
-      # Make OpenClaw scripts directory
-      "sudo mkdir -p /home/openclaw/.openclaw/scripts",
-
-      # Download uv_install script
-      "sudo curl -L -o /home/openclaw/.openclaw/scripts/uv_install.sh https://astral.sh/uv/install.sh",
-
-      # set script permissions
-      "sudo chown -R openclaw:openclaw /home/openclaw/.openclaw/scripts",
-
-      # set permissions for scripts
-      "sudo chmod -R 711 /home/openclaw/.openclaw/scripts",
-
-      # execute uv_install as openclaw user
-      "sudo /bin/su -c '/home/openclaw/.openclaw/scripts/uv_install.sh' - openclaw",
+      # Build NullClaw
+      "zig build test --summary all"
     ]
   }
 
